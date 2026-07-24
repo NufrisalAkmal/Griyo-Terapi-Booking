@@ -1,0 +1,89 @@
+name: Deploy to VPS
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false  # jangan cancel deploy yang sedang berjalan
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── Build dashboard ──────────────────────────────────────────────────────
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Build dashboard
+        env:
+          VITE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
+        run: |
+          cd dashboard
+          npm ci
+          npm run build
+
+      # ── Copy dashboard ke VPS ────────────────────────────────────────────────
+      - name: Copy dashboard dist ke VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "dashboard/dist"
+          target: "/home/deploy/wa-cs-platform/"
+
+      # ── Deploy backend & restart ─────────────────────────────────────────────
+      - name: Deploy backend & restart services
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            set -e
+            cd /home/deploy/wa-cs-platform
+
+            echo "==> Pull latest code"
+            git fetch origin main
+            git reset --hard origin/main
+
+            echo "==> Update backend dependencies"
+            cd backend
+            source .venv/bin/activate
+            pip install -r requirements.txt -q
+
+            echo "==> Run DB migrations / init"
+            python -c "import asyncio; from db.models import init_db; asyncio.run(init_db())"
+
+            echo "==> Restart backend"
+            sudo systemctl restart wa-backend
+            sleep 4
+            sudo systemctl is-active wa-backend || {
+              echo "Backend gagal start:"
+              sudo journalctl -u wa-backend -n 30 --no-pager
+              exit 1
+            }
+
+            echo "==> Reload nginx (serve dashboard baru)"
+            sudo systemctl reload nginx
+
+            echo "==> Deploy selesai: $(date)"
+
+      # ── Health check ─────────────────────────────────────────────────────────
+      - name: Health check
+        run: |
+          sleep 5
+          curl -f --retry 3 --retry-delay 3 \
+            https://${{ secrets.VPS_HOST }}/api/health \
+            || { echo "Health check gagal"; exit 1; }
+          echo "Health check OK"

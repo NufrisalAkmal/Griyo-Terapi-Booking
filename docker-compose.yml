@@ -1,0 +1,35 @@
+version: '3.9'
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: wa_cs_db
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [postgres_data:/var/lib/postgresql/data]
+
+  redis:
+    image: redis:8-alpine
+    ports: ["127.0.0.1:6379:6379"]
+
+  chromadb:
+    image: chromadb/chroma:latest
+    ports: ["127.0.0.1:8001:8000"]
+    volumes: [chroma_data:/chroma/chroma]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:1025:1025"   # SMTP
+      - "127.0.0.1:8025:8025"   # Web UI
+
+  backend:
+    build: ./backend
+    ports: ["127.0.0.1:8000:8000"]
+    env_file: .env
+    depends_on: [postgres, redis, chromadb]
+
+volumes:
+  postgres_data:
+  chroma_data:

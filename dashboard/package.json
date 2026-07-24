@@ -1,0 +1,22 @@
+{
+  "name": "wa-cs-dashboard",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0",
+    "react-email-editor": "^1.8.0",
+    "react-google-recaptcha": "^3.1.0",
+    "react-router-dom": "^6.23.0",
+    "socket.io-client": "^4.7.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.0",
+    "vite": "^5.2.0"
+  }
+}

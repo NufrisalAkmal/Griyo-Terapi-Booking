@@ -1,0 +1,56 @@
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+*.log
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# WhatsApp agent session & cache
+sessions/
+.wwebjs_auth/
+.wwebjs_cache/
+
+# Database & vector store volumes
+chroma_data/
+postgres_data/
+*.sql.bak
+
+# Backup files
+backups/
+*.backup
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Puppeteer / Chromium cache
+.local-chromium/
+
+/documentations/
+COMMITS.md
