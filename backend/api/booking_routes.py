@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, HTTPException, Depends
 from auth import get_current_user
 from db.models import (
@@ -217,7 +218,7 @@ async def api_delete_payment_method(method_id: int):
 @router.get("/transactions", dependencies=[_auth])
 async def api_list_transactions(status: str | None = None, phone_number: str | None = None, limit: int = 50):
     q = ("SELECT t.id, t.transaction_code, t.phone_number, t.status, t.total_amount, "
-         "t.rental_start_date, t.rental_end_date, t.delivery_address, t.notes, t.created_at, "
+         "t.rental_start_date, t.rental_end_date, t.delivery_address, t.notes, t.payment_proof_path, t.created_at, "
          "u.username as customer_name "
          "FROM transactions t LEFT JOIN users u ON t.user_id = u.id WHERE 1=1")
     params = {}
@@ -275,9 +276,83 @@ async def api_update_transaction_status(transaction_id: int, body: TransactionSt
     valid_statuses = ["PENDING", "MENUNGGU_PEMBAYARAN", "DIBAYAR", "DIPROSES", "DISEWA", "SELESAI", "DIBATALKAN"]
     if body.status not in valid_statuses:
         raise HTTPException(400, f"Status tidak valid. Gunakan: {', '.join(valid_statuses)}")
+
+    # Get transaction details before updating
+    async with AsyncSessionLocal() as session:
+        tx = await session.execute(
+            text("SELECT phone_number, transaction_code, device_id FROM transactions t "
+                 "LEFT JOIN conversations c ON c.phone_number = t.phone_number "
+                 "WHERE t.id = :id LIMIT 1"),
+            {"id": transaction_id}
+        )
+        tx_row = tx.fetchone()
+
     await update_transaction_status(transaction_id, body.status)
     await insert_log("transaction_status_updated", {"id": transaction_id, "status": body.status})
+
+    # Send WA notification to customer
+    if tx_row and tx_row.phone_number:
+        asyncio.create_task(_notify_status_change(
+            tx_row.phone_number, tx_row.transaction_code, body.status
+        ))
+
     return {"status": "updated"}
+
+
+async def _notify_status_change(phone_number: str, transaction_code: str, new_status: str):
+    """Send WhatsApp notification about transaction status change."""
+    messages = {
+        "DIBAYAR": "✅ *Pembayaran Dikonfirmasi!*\n\n"
+                   f"Pembayaran untuk transaksi *{transaction_code}* telah diverifikasi.\n"
+                   "Pesanan kamu sedang *diproses*. Kami akan infokan update selanjutnya.",
+        "DIPROSES": "📦 *Pesanan Sedang Diproses*\n\n"
+                    f"Transaksi *{transaction_code}* sedang kami proses.\n"
+                    "Kami akan memberi tahu saat alat siap dikirim.",
+        "DISEWA": "🔧 *Alat Sedang Disewa*\n\n"
+                  f"Alat untuk transaksi *{transaction_code}* sedang dalam masa sewa.\n"
+                  "Harap gunakan dengan baik. Hubungi kami jika ada kendala.",
+        "SELESAI": "✨ *Sewa Selesai!*\n\n"
+                   f"Transaksi *{transaction_code}* telah selesai.\n"
+                   "Terima kasih telah menggunakan layanan kami. Jangan ragu untuk booking lagi! 😊",
+        "DIBATALKAN": "❌ *Pesanan Dibatalkan*\n\n"
+                      f"Transaksi *{transaction_code}* telah dibatalkan.\n"
+                      "Jika ada pertanyaan, silakan hubungi admin kami.",
+        "MENUNGGU_PEMBAYARAN": "💳 *Menunggu Pembayaran*\n\n"
+                               f"Transaksi *{transaction_code}* menunggu pembayaran.\n"
+                               "Silakan lakukan pembayaran dan kirim bukti transfer.",
+    }
+    msg = messages.get(new_status)
+    if not msg:
+        return
+
+    from db.models import save_message
+    from api.websocket import broadcast_new_message
+
+    await save_message(phone_number, msg, "out", "admin",
+                       datetime.now(timezone.utc).isoformat(),
+                       sender_type="ai_agent")
+    await broadcast_new_message(phone_number, msg, "out")
+
+    # Send via WA agent
+    from agent.booking_bot import _agent_port_from_device_id
+    import httpx
+    try:
+        async with AsyncSessionLocal() as s:
+            dev = await s.execute(
+                text("SELECT device_id FROM conversations WHERE phone_number=:p "
+                     "ORDER BY timestamp DESC LIMIT 1"),
+                {"p": phone_number}
+            )
+            dev_row = dev.fetchone()
+        if dev_row:
+            port = _agent_port_from_device_id(dev_row.device_id)
+            async with httpx.AsyncClient(timeout=30) as client:
+                await client.post(f"http://localhost:{port}/send", json={
+                    "phone": phone_number, "message": msg,
+                    "sender_type": "ai_agent",
+                })
+    except Exception:
+        pass
 
 
 # ── Booking public endpoint (from WA bot) ─────────────────────────────────────

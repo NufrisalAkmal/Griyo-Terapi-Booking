@@ -27,7 +27,8 @@ async def get_greeting() -> str:
     )
 
 
-async def process_message(phone_number: str, message: str, device_id: str):
+async def process_message(phone_number: str, message: str, device_id: str,
+                          msg_type: str = "text", media_url: str | None = None):
     state = await get_or_create_conversation_state(phone_number)
     step = state.get("current_step", "greeting")
     ctx = state.get("context", {})
@@ -41,6 +42,10 @@ async def process_message(phone_number: str, message: str, device_id: str):
     if _should_handoff(msg_lower):
         return await _do_handoff(phone_number, message, device_id)
 
+    # Handle payment proof image
+    if step == "waiting_payment_proof" and msg_type in ("image", "document") and media_url:
+        return await _handle_payment_proof(phone_number, media_url, device_id, ctx)
+
     step_map = {
         "greeting": handle_greeting,
         "main_menu": handle_main_menu,
@@ -52,6 +57,7 @@ async def process_message(phone_number: str, message: str, device_id: str):
         "select_payment": handle_select_payment,
         "confirm_booking": handle_confirm_booking,
         "cek_pesanan": handle_cek_pesanan,
+        "waiting_payment_proof": handle_waiting_payment_proof,
         "waiting_admin": handle_waiting_admin,
     }
 
@@ -381,15 +387,55 @@ async def handle_confirm_booking(phone: str, lower: str, original: str, ctx: dic
         f"Metode: {pm['name']}\n\n"
         "📌 *Langkah Selanjutnya:*\n"
         "1. Lakukan pembayaran ke rekening di atas\n"
-        "2. Kirim bukti transfer dengan cara reply chat ini (kirim foto bukti)\n"
+        "2. *Kirim foto bukti transfer* ke chat ini\n"
         "3. Admin akan memverifikasi pembayaran\n"
         "4. Alat akan segera diproses\n\n"
-        "Ada yang bisa dibantu lagi? Ketik *menu* untuk kembali."
+        "💡 Ketik *menu* jika ada pertanyaan."
     )
 
-    # Reset state after successful booking
+    ctx["last_transaction_code"] = tx.transaction_code
+    ctx["last_transaction_id"] = tx.id
+    return reply, "waiting_payment_proof", ctx
+
+
+async def _handle_payment_proof(phone: str, media_url: str, device_id: str, ctx: dict):
+    """Simpan bukti bayar ke transaksi terakhir."""
+    tx_id = ctx.get("last_transaction_id")
+    tx_code = ctx.get("last_transaction_code", "-")
+    if not tx_id:
+        reply = "Maaf, tidak ada transaksi yang ditemukan. Silakan cek pesanan dengan ketik *menu*."
+        return reply, "main_menu", {}
+
+    from db.models import AsyncSessionLocal
+    from sqlalchemy import text
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            text("UPDATE transactions SET payment_proof_path=:url, updated_at=NOW() WHERE id=:id"),
+            {"url": media_url, "id": tx_id}
+        )
+        await session.commit()
+
+    await insert_log("payment_proof_received", {"phone": phone, "tx_code": tx_code, "media_url": media_url})
+
+    reply = (
+        "✅ *Bukti pembayaran diterima!*\n\n"
+        f"Transaksi: *{tx_code}*\n"
+        "Admin kami akan segera memverifikasi pembayaran.\n"
+        "Kami akan mengirimkan notifikasi setelah konfirmasi.\n\n"
+        "Ada yang bisa dibantu? Ketik *menu* untuk kembali."
+    )
+    await _send_reply(phone, reply, device_id)
     await set_conversation_state(phone, "main_menu", {})
     return reply, "main_menu", {}
+
+
+async def handle_waiting_payment_proof(phone: str, lower: str, original: str, ctx: dict):
+    tx_code = ctx.get("last_transaction_code", "-")
+    return (
+        f"💳 Silakan kirim *foto bukti transfer* untuk transaksi *{tx_code}*.\n"
+        "Cukup kirim gambar via chat ini.\n\n"
+        "Ketik *menu* untuk kembali."
+    ), "waiting_payment_proof", ctx
 
 
 async def handle_cek_pesanan(phone: str, lower: str, original: str, ctx: dict):
@@ -406,8 +452,8 @@ async def handle_cek_pesanan(phone: str, lower: str, original: str, ctx: dict):
             "PENDING": "⏳", "MENUNGGU_PEMBAYARAN": "💳", "DIBAYAR": "✅",
             "DIPROSES": "📦", "DISEWA": "🔧", "SELESAI": "✨", "DIBATALKAN": "❌"
         }.get(tx["status"], "❓")
-        start = tx["rental_start_date"].strftime("%d/%m") if tx.get("rental_start_date") else "-"
-        end = tx["rental_end_date"].strftime("%d/%m") if tx.get("rental_end_date") else "-"
+        start = tx["rental_start_date"].strftime("%d/%m %H:%M") if tx.get("rental_start_date") else "-"
+        end = tx["rental_end_date"].strftime("%d/%m %H:%M") if tx.get("rental_end_date") else "-"
         lines.append(f"{status_icon} *{tx['transaction_code']}*")
         lines.append(f"   Status: {tx['status']}")
         lines.append(f"   Total: Rp {tx['total_amount']:,.0f}")

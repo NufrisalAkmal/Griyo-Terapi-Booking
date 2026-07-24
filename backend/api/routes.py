@@ -161,11 +161,12 @@ async def _save_token_usage(phone: str, usage: dict):
         pass
 
 
-async def _run_booking_bot(phone: str, message: str, device_id: str):
+async def _run_booking_bot(phone: str, message: str, device_id: str,
+                            msg_type: str = "text", media_url: str | None = None):
     """Jalankan booking bot (state machine) untuk memproses pesan masuk."""
     from agent.booking_bot import process_message
     try:
-        await process_message(phone, message, device_id)
+        await process_message(phone, message, device_id, msg_type, media_url)
     except Exception as e:
         await insert_log("booking_bot_error", {"phone": phone, "error": str(e)})
 
@@ -238,7 +239,8 @@ async def handle_incoming(payload: IncomingMessage):
             device_is_otp  = bool(_dev and _dev.is_otp_device)
         if not device_banned and not device_is_otp:
             asyncio.create_task(_run_booking_bot(
-                payload.phone_number, payload.message, payload.device_id
+                payload.phone_number, payload.message, payload.device_id,
+                payload.type, payload.media_url
             ))
     except Exception as e:
         await insert_log("bot_dispatch_error", {"phone": payload.phone_number, "error": str(e)})

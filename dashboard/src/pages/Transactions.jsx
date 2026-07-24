@@ -45,7 +45,7 @@ export default function Transactions() {
 
       <div className="card" style={{ overflowX: 'auto' }}>
         <table className="table">
-          <thead><tr><th>Kode</th><th>Customer</th><th>Status</th><th>Total</th><th>Tanggal Sewa</th><th>Dibuat</th><th></th></tr></thead>
+          <thead><tr><th>Kode</th><th>Customer</th><th>Status</th><th>Total</th><th>Waktu Sewa</th><th>Bukti</th><th>Dibuat</th><th></th></tr></thead>
           <tbody>
             {txs.map(tx => {
               const st = STATUS_FLOW[tx.status] || { label: tx.status, color: '#6b7280' }
@@ -59,14 +59,15 @@ export default function Transactions() {
                     {tx.rental_start_date ? new Date(tx.rental_start_date).toLocaleString('id') : '-'}
                     {tx.rental_end_date ? ` → ${new Date(tx.rental_end_date).toLocaleString('id')}` : ''}
                   </td>
-                  <td style={{ fontSize: 12 }}>{tx.created_at ? new Date(tx.created_at).toLocaleDateString('id') : '-'}</td>
+                  <td>{tx.payment_proof_path ? <span style={{ fontSize: 18 }}>📷</span> : '-'}</td>
+                  <td style={{ fontSize: 12 }}>{tx.created_at ? new Date(tx.created_at).toLocaleString('id') : '-'}</td>
                   <td>
                     <button className="btn btn-small" onClick={() => setSelected(selected?.id === tx.id ? null : tx)}>👁️</button>
                   </td>
                 </tr>
               )
             })}
-            {txs.length === 0 && <tr><td colSpan={7} style={{ textAlign: 'center', color: '#9ca3af', padding: 24 }}>Belum ada transaksi</td></tr>}
+            {txs.length === 0 && <tr><td colSpan={8} style={{ textAlign: 'center', color: '#9ca3af', padding: 24 }}>Belum ada transaksi</td></tr>}
           </tbody>
         </table>
       </div>
@@ -82,9 +83,20 @@ export default function Transactions() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
                 <div><small style={{ color: '#6b7280' }}>Customer</small><div>{selected.customer_name || selected.phone_number}</div></div>
                 <div><small style={{ color: '#6b7280' }}>Total</small><div style={{ fontWeight: 700 }}>Rp {Number(selected.total_amount).toLocaleString('id')}</div></div>
-                <div><small style={{ color: '#6b7280' }}>Tanggal Sewa</small><div>{selected.rental_start_date ? new Date(selected.rental_start_date).toLocaleDateString('id') : '-'} → {selected.rental_end_date ? new Date(selected.rental_end_date).toLocaleDateString('id') : '-'}</div></div>
+                <div><small style={{ color: '#6b7280' }}>Waktu Sewa</small><div>{selected.rental_start_date ? new Date(selected.rental_start_date).toLocaleString('id') : '-'} → {selected.rental_end_date ? new Date(selected.rental_end_date).toLocaleString('id') : '-'}</div></div>
                 <div><small style={{ color: '#6b7280' }}>Alamat</small><div>{selected.delivery_address || '-'}</div></div>
               </div>
+
+              {selected.payment_proof_path && (
+                <div style={{ marginBottom: 16 }}>
+                  <small style={{ color: '#6b7280' }}>Bukti Pembayaran</small>
+                  <div style={{ marginTop: 4 }}>
+                    <a href={selected.payment_proof_path} target="_blank" rel="noreferrer">
+                      <img src={selected.payment_proof_path} alt="Bukti bayar" style={{ maxWidth: 300, maxHeight: 200, borderRadius: 8, border: '1px solid #e5e7eb' }} />
+                    </a>
+                  </div>
+                </div>
+              )}
 
               {selected.items && selected.items.length > 0 && (
                 <div style={{ marginBottom: 16 }}>
